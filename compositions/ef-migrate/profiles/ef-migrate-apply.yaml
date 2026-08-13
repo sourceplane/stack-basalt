@@ -1,0 +1,23 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: ef-migrate-apply
+spec:
+  description: Apply pending migrations to the environment, after rehearsing the same bundle
+
+  policies:
+    requireApproval: true
+    requireCleanGitTree: true
+
+  jobs:
+    migrate:
+      includeCapabilities:
+        - ef-migrate.setup-dotnet
+        - ef-migrate.install-tool
+        - ef-migrate.restore
+        - ef-migrate.bundle
+        - ef-migrate.plan
+        # Rehearsal runs on the apply lane too: the bundle that just proved
+        # itself against a fresh database is the one that runs next.
+        - ef-migrate.rehearse
+        - ef-migrate.apply

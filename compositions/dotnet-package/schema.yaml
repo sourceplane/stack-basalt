@@ -1,0 +1,44 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ComponentSchema
+metadata:
+  name: dotnet-package-component
+spec:
+  type: dotnet-package
+  schema:
+    $schema: http://json-schema.org/draft-07/schema#
+    title: .NET Package Component
+    type: object
+    required:
+      - name
+      - type
+      - parameters
+    properties:
+      name:
+        type: string
+      type:
+        type: string
+        const: dotnet-package
+      parameters:
+        type: object
+        required:
+          - dotnetVersion
+          - solutionDir
+          - projectPath
+        properties:
+          dotnetVersion:
+            type: string
+          solutionDir:
+            type: string
+            description: Path from the component job path to the solution root
+          projectPath:
+            type: string
+            description: Path from solutionDir to this library's .csproj
+          testFilter:
+            type: string
+            default: ""
+          packageOutput:
+            type: string
+            default: artifacts/packages
+            description: Directory the release profile packs .nupkg files into
+        additionalProperties: true
+    additionalProperties: true

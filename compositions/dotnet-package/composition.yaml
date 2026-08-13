@@ -1,0 +1,29 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: Composition
+metadata:
+  name: dotnet-package
+spec:
+  type: dotnet-package
+  description: Shared .NET library build, test, and pack
+
+  schemaRef:
+    name: dotnet-package-component
+
+  defaultJob: verify
+  defaultProfile: quick-check
+
+  jobs:
+    - name: verify
+      templateRef:
+        name: dotnet-package-verify
+
+  profiles:
+    - name: quick-check
+      profileRef:
+        name: dotnet-package-quick-check
+    - name: verify
+      profileRef:
+        name: dotnet-package-verify
+    - name: release
+      profileRef:
+        name: dotnet-package-release

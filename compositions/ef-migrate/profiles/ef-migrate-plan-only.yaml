@@ -1,0 +1,19 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: ef-migrate-plan-only
+spec:
+  description: PR gate — build the bundle, print the SQL, rehearse it. Never touches the environment.
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    migrate:
+      includeCapabilities:
+        - ef-migrate.setup-dotnet
+        - ef-migrate.install-tool
+        - ef-migrate.restore
+        - ef-migrate.bundle
+        - ef-migrate.plan
+        - ef-migrate.rehearse

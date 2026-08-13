@@ -1,0 +1,138 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: JobTemplate
+metadata:
+  name: ef-migrate-apply
+spec:
+  description: Build an EF Core migration bundle, prove it applies, then apply it
+  runsOn: ubuntu-22.04
+  timeout: 20m
+  retries: 0
+
+  labels:
+    scope: data
+
+  capabilities:
+    - ef-migrate.setup-dotnet
+    - ef-migrate.install-tool
+    - ef-migrate.restore
+    - ef-migrate.bundle
+    - ef-migrate.plan
+    - ef-migrate.rehearse
+    - ef-migrate.apply
+
+  steps:
+    - id: setup-dotnet
+      name: setup-dotnet
+      capability: ef-migrate.setup-dotnet
+      use: actions/setup-dotnet@v4
+      with:
+        dotnet-version: "{{ .parameters.dotnetVersion }}"
+
+    - id: install-tool
+      name: install-tool
+      capability: ef-migrate.install-tool
+      shell: bash
+      run: |
+        set -euo pipefail
+        {{- if .parameters.efToolVersion }}
+        dotnet tool install --global dotnet-ef --version "{{ .parameters.efToolVersion }}"
+        {{- else }}
+        dotnet tool install --global dotnet-ef
+        {{- end }}
+        echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      onFailure: stop
+
+    - id: restore
+      name: restore
+      capability: ef-migrate.restore
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        dotnet restore "{{ .parameters.projectPath }}"
+      onFailure: stop
+
+    - id: bundle
+      name: bundle
+      capability: ef-migrate.bundle
+      shell: bash
+      # A bundle is one self-contained executable: no SDK on the target, no
+      # loose SQL ordering to police, and the same artifact is rehearsed and
+      # then applied — so what ran against the throwaway database IS what runs
+      # against the environment.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        mkdir -p "{{ .parameters.bundleOutput }}"
+        dotnet ef migrations bundle \
+          --project "{{ .parameters.projectPath }}" \
+          {{- if .parameters.startupProject }}
+          --startup-project "{{ .parameters.startupProject }}" \
+          {{- end }}
+          --configuration Release \
+          --self-contained \
+          --force \
+          --output "{{ .parameters.bundleOutput }}/efbundle"
+        test -x "{{ .parameters.bundleOutput }}/efbundle"
+      onFailure: stop
+
+    - id: plan
+      name: plan
+      capability: ef-migrate.plan
+      shell: bash
+      # The reviewable artifact: the idempotent SQL the bundle would run.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        dotnet ef migrations script \
+          --project "{{ .parameters.projectPath }}" \
+          {{- if .parameters.startupProject }}
+          --startup-project "{{ .parameters.startupProject }}" \
+          {{- end }}
+          --idempotent \
+          --output "{{ .parameters.bundleOutput }}/migration.sql"
+        echo "--- pending migration SQL ---"
+        cat "{{ .parameters.bundleOutput }}/migration.sql"
+      onFailure: stop
+
+    - id: rehearse
+      name: rehearse
+      capability: ef-migrate.rehearse
+      shell: bash
+      # Apply to a throwaway Postgres before touching the environment. A
+      # migration that only fails on real data still fails here often enough
+      # to be worth the 20 seconds — and it needs no cloud credential, so PR
+      # lanes get the evidence too.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        docker run -d --name ef-rehearse \
+          -e POSTGRES_PASSWORD=rehearse -e POSTGRES_DB=rehearse \
+          -p 55432:5432 postgres:16-alpine >/dev/null
+        trap 'docker rm -f ef-rehearse >/dev/null 2>&1 || true' EXIT
+        for _ in $(seq 1 30); do
+          docker exec ef-rehearse pg_isready -q && break
+          sleep 1
+        done
+        "{{ .parameters.bundleOutput }}/efbundle" \
+          --connection "Host=localhost;Port=55432;Database=rehearse;Username=postgres;Password=rehearse"
+        echo "rehearse: bundle applied cleanly to a fresh database"
+      onFailure: stop
+
+    - id: apply
+      name: apply
+      capability: ef-migrate.apply
+      shell: bash
+      # The connection arrives as an environment variable from the component's
+      # secretEnv. It is never a parameter — a parameter would land in the plan.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        conn="$(printenv '{{ .parameters.connectionSecretRef }}' || true)"
+        if [ -z "$conn" ]; then
+          echo "apply: {{ .parameters.connectionSecretRef }} is unset — wire it through the component's secretEnv" >&2
+          exit 1
+        fi
+        "{{ .parameters.bundleOutput }}/efbundle" --connection "$conn"
+        echo "apply: migrations applied to {{ .orun.environment.name }}"
+      onFailure: stop

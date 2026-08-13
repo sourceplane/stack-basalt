@@ -1,0 +1,32 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: Composition
+metadata:
+  name: dotnet-service
+spec:
+  type: dotnet-service
+  description: .NET service build, test, containerize, and deploy to Azure Container Apps
+
+  schemaRef:
+    name: dotnet-service-component
+
+  defaultJob: verify-deploy
+  defaultProfile: verify
+
+  jobs:
+    - name: verify-deploy
+      templateRef:
+        name: dotnet-service-verify-deploy
+
+  profiles:
+    - name: pull-request
+      profileRef:
+        name: dotnet-service-pull-request
+    - name: verify
+      profileRef:
+        name: dotnet-service-verify
+    - name: deploy
+      profileRef:
+        name: dotnet-service-deploy
+    - name: canary
+      profileRef:
+        name: dotnet-service-canary

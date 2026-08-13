@@ -1,0 +1,55 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ComponentSchema
+metadata:
+  name: ef-migrate-component
+spec:
+  type: ef-migrate
+  schema:
+    $schema: http://json-schema.org/draft-07/schema#
+    title: EF Core Migration Component
+    type: object
+    required:
+      - name
+      - type
+      - parameters
+    properties:
+      name:
+        type: string
+      type:
+        type: string
+        const: ef-migrate
+      parameters:
+        type: object
+        required:
+          - dotnetVersion
+          - solutionDir
+          - projectPath
+        properties:
+          dotnetVersion:
+            type: string
+          solutionDir:
+            type: string
+          projectPath:
+            type: string
+            description: Project holding the DbContext and its Migrations/
+          startupProject:
+            type: string
+            default: ""
+            description: Startup project EF uses to build the host; defaults to projectPath
+          bundleOutput:
+            type: string
+            default: artifacts/migrate
+            description: Where the self-contained migration bundle is written
+          connectionSecretRef:
+            type: string
+            default: DATABASE_CONNECTION_STRING
+            description: >-
+              Environment variable name the bundle reads its connection from.
+              The VALUE arrives via the component's secretEnv — never a
+              parameter, which would put it in the plan.
+          efToolVersion:
+            type: string
+            default: ""
+            description: Pin for dotnet-ef; empty installs the version matching the SDK
+        additionalProperties: true
+    additionalProperties: true

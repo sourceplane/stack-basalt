@@ -1,0 +1,28 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-service-deploy
+spec:
+  description: Build, containerize, deploy, and smoke a .NET service on Azure Container Apps
+
+  policies:
+    requireApproval: true
+    requireCleanGitTree: true
+
+  jobs:
+    verify-deploy:
+      includeCapabilities:
+        - dotnet-service.setup-dotnet
+        - dotnet-service.restore
+        - dotnet-service.build
+        - dotnet-service.test
+        - dotnet-service.verify-structure
+        # No wire-fixture here: wire-live renders the same template from the
+        # real published wiring. Running both would render twice and let the
+        # fixture's placeholder values reach a live deploy if wire-live failed
+        # softly.
+        - dotnet-service.azure-login
+        - dotnet-service.image-build
+        - dotnet-service.wire-live
+        - dotnet-service.deploy-revision
+        - dotnet-service.smoke

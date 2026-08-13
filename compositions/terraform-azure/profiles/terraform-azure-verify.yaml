@@ -1,0 +1,15 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: terraform-azure-verify
+spec:
+  description: Offline structural gate — fmt only. No Azure credential, no state access.
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    terraform:
+      includeCapabilities:
+        - terraform-azure.setup
+        - terraform-azure.fmt

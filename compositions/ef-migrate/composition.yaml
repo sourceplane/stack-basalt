@@ -1,0 +1,29 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: Composition
+metadata:
+  name: ef-migrate
+spec:
+  type: ef-migrate
+  description: EF Core migration bundles — planned on pull requests, applied on merge
+
+  schemaRef:
+    name: ef-migrate-component
+
+  defaultJob: migrate
+  defaultProfile: plan-only
+
+  jobs:
+    - name: migrate
+      templateRef:
+        name: ef-migrate-apply
+
+  profiles:
+    - name: plan-only
+      profileRef:
+        name: ef-migrate-plan-only
+    - name: verify
+      profileRef:
+        name: ef-migrate-verify
+    - name: apply
+      profileRef:
+        name: ef-migrate-apply

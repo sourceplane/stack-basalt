@@ -1,0 +1,30 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-service-canary
+spec:
+  description: Progressive delivery — deploy at zero traffic, shift, soak, smoke, then promote
+
+  policies:
+    requireApproval: true
+    requireCleanGitTree: true
+
+  jobs:
+    verify-deploy:
+      includeCapabilities:
+        - dotnet-service.setup-dotnet
+        - dotnet-service.restore
+        - dotnet-service.build
+        - dotnet-service.test
+        - dotnet-service.verify-structure
+        - dotnet-service.azure-login
+        - dotnet-service.image-build
+        - dotnet-service.wire-live
+        - dotnet-service.deploy-revision
+        # The only difference from `deploy`, and the whole point: traffic moves
+        # in two steps with a soak and a health gate between them. A failed
+        # smoke stops the lane before promote, leaving the previous revision on
+        # 100% — rollback is the absence of promote, not an undo of it.
+        - dotnet-service.traffic-shift
+        - dotnet-service.smoke
+        - dotnet-service.promote

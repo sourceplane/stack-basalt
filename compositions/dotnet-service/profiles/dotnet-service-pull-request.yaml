@@ -1,0 +1,21 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-service-pull-request
+spec:
+  description: PR validation for a .NET service — build and test, no cloud access
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    verify-deploy:
+      includeCapabilities:
+        - dotnet-service.setup-dotnet
+        - dotnet-service.restore
+        - dotnet-service.build
+        - dotnet-service.test
+        - dotnet-service.verify-structure
+        # Renders the config from the COMMITTED fixture, so a PR lane proves the
+        # template still renders without holding an Azure credential.
+        - dotnet-service.wire-fixture

@@ -1,0 +1,143 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: JobTemplate
+metadata:
+  name: terraform-azure-validate
+spec:
+  description: Terraform fmt, init, validate, plan and apply for Azure component roots
+  runsOn: ubuntu-22.04
+  timeout: 30m
+  retries: 0
+
+  labels:
+    scope: infra
+
+  capabilities:
+    - terraform-azure.setup
+    - terraform-azure.login
+    - terraform-azure.env
+    - terraform-azure.context
+    - terraform-azure.fmt
+    - terraform-azure.init
+    - terraform-azure.validate
+    - terraform-azure.plan
+    - terraform-azure.apply
+
+  steps:
+    - id: setup-terraform
+      name: setup-terraform
+      capability: terraform-azure.setup
+      use: hashicorp/setup-terraform@v4
+      with:
+        terraform_version: "{{ .parameters.terraformVersion }}"
+        terraform_wrapper: "false"
+
+    - id: azure-login
+      name: azure-login
+      capability: terraform-azure.login
+      # OIDC federation: no client secret exists. The azurerm provider picks up
+      # ARM_* from the environment this action exports.
+      use: azure/login@v2
+      with:
+        client-id: "{{ .parameters.azureClientId }}"
+        tenant-id: "{{ .parameters.azureTenantId }}"
+        subscription-id: "{{ .parameters.azureSubscriptionId }}"
+
+    - id: terraform-env
+      name: Export Terraform Env
+      capability: terraform-azure.env
+      shell: bash
+      run: |
+        {
+          {{- range $key, $value := .env }}
+          printf '%s=%s\n' '{{ $key }}' '{{ $value }}'
+          {{- end }}
+
+          {{- range $key, $value := .parameters }}
+          printf 'TF_VAR_{{ $key }}=%s\n' '{{ $value }}'
+          {{- end }}
+
+          printf 'TF_VAR_environment=%s\n' "{{ .orun.environment.name }}"
+          printf 'TF_VAR_component=%s\n' "{{ .orun.component.name }}"
+
+          # The azurerm provider authenticates from the federated login above.
+          printf 'ARM_USE_OIDC=%s\n' 'true'
+        } >> "$ORUN_ENV"
+      onFailure: stop
+
+    - id: terraform-context
+      name: Terraform Context
+      capability: terraform-azure.context
+      shell: bash
+      run: |
+        terraform version
+        echo "Component: {{ .orun.component.name }}"
+        echo "Environment: {{ .orun.environment.name }}"
+        echo "Terraform directory: {{ .parameters.terraformDir }}"
+        az account show --query "{subscription:name, id:id, tenant:tenantId}" -o table
+      onFailure: stop
+
+    - id: terraform-fmt-check
+      name: fmt Check
+      capability: terraform-azure.fmt
+      run: "terraform -chdir={{ .parameters.terraformDir }} fmt -check"
+      onFailure: stop
+
+    - id: terraform-init
+      name: Init
+      capability: terraform-azure.init
+      shell: bash
+      # State lives on the platform: the runner exports TF_HTTP_* per job
+      # (address = …/state/tfstate/{component}/{env}, run token as password), so
+      # `backend "http"` needs no -backend-config and no Azure storage account.
+      # The environment is IN the address — no terraform workspaces.
+      run: |
+        set -euo pipefail
+
+        terraform -chdir={{ .parameters.terraformDir }} init \
+          -input=false \
+          -reconfigure
+      onFailure: stop
+
+    - id: terraform-validate
+      name: Validate
+      capability: terraform-azure.validate
+      run: "terraform -chdir={{ .parameters.terraformDir }} validate -no-color"
+      onFailure: stop
+
+    - id: terraform-plan
+      name: Plan
+      capability: terraform-azure.plan
+      shell: bash
+      run: |
+        set -euo pipefail
+        terraform -chdir={{ .parameters.terraformDir }} plan \
+          -input=false \
+          -no-color \
+          -out=tfplan
+      onFailure: stop
+
+    - id: terraform-apply
+      name: Apply
+      capability: terraform-azure.apply
+      shell: bash
+      # Applies the SAVED plan, so what was reviewed is what runs. Declared
+      # outputs are then published over the run's lease-bound channel — this is
+      # the source of every value dotnet-service's wire-live resolves.
+      run: |
+        set -euo pipefail
+        terraform -chdir={{ .parameters.terraformDir }} apply \
+          -input=false \
+          -no-color \
+          tfplan
+
+        {{- if .parameters.secretOutputs }}
+        IFS=',' read -ra pairs <<< "{{ .parameters.secretOutputs }}"
+        for pair in "${pairs[@]}"; do
+          key="${pair%%=*}"
+          output="${pair#*=}"
+          value="$(terraform -chdir={{ .parameters.terraformDir }} output -raw "$output")"
+          printf '%s=%s\n' "$key" "$value" >> "$ORUN_SECRET_OUTPUTS"
+          echo "published wiring: $key (from output '$output')"
+        done
+        {{- end }}
+      onFailure: stop

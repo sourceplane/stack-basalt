@@ -1,0 +1,271 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: JobTemplate
+metadata:
+  name: dotnet-service-verify-deploy
+spec:
+  description: Capability-tagged atomic steps for a .NET service on Azure Container Apps
+  runsOn: ubuntu-22.04
+  timeout: 30m
+  retries: 0
+
+  labels:
+    scope: delivery
+
+  capabilities:
+    - dotnet-service.setup-dotnet
+    - dotnet-service.restore
+    - dotnet-service.build
+    - dotnet-service.test
+    - dotnet-service.verify-structure
+    - dotnet-service.wire-fixture
+    - dotnet-service.azure-login
+    - dotnet-service.image-build
+    - dotnet-service.wire-live
+    - dotnet-service.deploy-revision
+    - dotnet-service.traffic-shift
+    - dotnet-service.smoke
+    - dotnet-service.promote
+
+  steps:
+    - id: setup-dotnet
+      name: setup-dotnet
+      capability: dotnet-service.setup-dotnet
+      use: actions/setup-dotnet@v4
+      with:
+        dotnet-version: "{{ .parameters.dotnetVersion }}"
+
+    - id: restore
+      name: restore
+      capability: dotnet-service.restore
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.restoreCommand }}
+        {{ .parameters.restoreCommand }}
+        {{- else }}
+        dotnet restore
+        {{- end }}
+      onFailure: stop
+
+    - id: build
+      name: build
+      capability: dotnet-service.build
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.buildCommand }}
+        {{ .parameters.buildCommand }}
+        {{- else }}
+        dotnet build "{{ .parameters.projectPath }}" --configuration Release --no-restore
+        {{- end }}
+      onFailure: stop
+
+    - id: test
+      name: test
+      capability: dotnet-service.test
+      shell: bash
+      # Tests run on the runner, not inside the image build: fast feedback, and
+      # a red suite must stop the lane BEFORE anything is pushed to a registry.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.testCommand }}
+        {{ .parameters.testCommand }}
+        {{- else if .parameters.testFilter }}
+        dotnet test --configuration Release --no-restore --filter "{{ .parameters.testFilter }}"
+        {{- else }}
+        dotnet test --configuration Release --no-restore
+        {{- end }}
+      onFailure: stop
+
+    - id: verify-structure
+      name: verify-structure
+      capability: dotnet-service.verify-structure
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        test -f "{{ .parameters.projectPath }}"
+        test -f "{{ .parameters.dockerfile }}"
+        {{- if .parameters.appConfigTemplate }}
+        # Templated service: the committed artifact is the TEMPLATE; the
+        # deployable config is rendered by wire-fixture/wire-live. A committed
+        # literal resource id would silently pin one environment's
+        # infrastructure into every environment's config.
+        test -f "{{ .parameters.appConfigTemplate }}"
+        if grep -nE '/subscriptions/[0-9a-fA-F-]{36}/' "{{ .parameters.appConfigTemplate }}"; then
+          echo "verify-structure: committed Azure resource id in {{ .parameters.appConfigTemplate }} — use @@wiring(...)@@ tokens" >&2
+          exit 1
+        fi
+        if grep -nE '(AccountKey|SharedAccessKey|password)=' "{{ .parameters.appConfigTemplate }}"; then
+          echo "verify-structure: committed credential material in {{ .parameters.appConfigTemplate }}" >&2
+          exit 1
+        fi
+        {{- end }}
+      onFailure: stop
+
+    - id: wire-fixture
+      name: wire-fixture
+      capability: dotnet-service.wire-fixture
+      shell: bash
+      # Offline render from the committed fixture, so a PR lane can typecheck
+      # and build a real config without any cloud credential.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.appConfigTemplate }}
+        dotnet run --project tooling/Wire -- \
+          --template "{{ .parameters.appConfigTemplate }}" \
+          --output "{{ .parameters.appConfig }}" \
+          --fixture "{{ .parameters.wiringFixture }}" \
+          --environment "{{ .orun.environment.name }}"
+        {{- else }}
+        echo "wire-fixture: no appConfigTemplate — nothing to render."
+        {{- end }}
+      onFailure: stop
+
+    - id: azure-login
+      name: azure-login
+      capability: dotnet-service.azure-login
+      # Workload identity federation: the runner's OIDC token is exchanged for
+      # an Azure access token. No client secret exists to store or rotate.
+      use: azure/login@v2
+      with:
+        client-id: "{{ .parameters.azureClientId }}"
+        tenant-id: "{{ .parameters.azureTenantId }}"
+        subscription-id: "{{ .parameters.azureSubscriptionId }}"
+
+    - id: image-build
+      name: image-build
+      capability: dotnet-service.image-build
+      shell: bash
+      # Server-side build in ACR: no Docker daemon on the runner, no registry
+      # auth dance, and the layer cache lives with the registry. The runner
+      # uploads a build context instead of pushing layers.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        tag="{{ .orun.environment.name }}-${ORUN_COMMIT_SHA:-$(git rev-parse --short HEAD)}"
+        az acr build \
+          --registry "{{ .parameters.acrName }}" \
+          --image "{{ .parameters.imageName }}:${tag}" \
+          --file "{{ .parameters.dockerfile }}" \
+          .
+        # Resolve the immutable digest and carry it forward. Deploying by tag
+        # would let a later push to the same tag change what is running.
+        digest="$(az acr repository show \
+          --name "{{ .parameters.acrName }}" \
+          --image "{{ .parameters.imageName }}:${tag}" \
+          --query digest -o tsv)"
+        login_server="$(az acr show --name "{{ .parameters.acrName }}" --query loginServer -o tsv)"
+        printf 'SERVICE_IMAGE=%s\n' "${login_server}/{{ .parameters.imageName }}@${digest}" >> "$ORUN_ENV"
+        echo "image-build: ${login_server}/{{ .parameters.imageName }}@${digest}"
+      onFailure: stop
+
+    - id: wire-live
+      name: wire-live
+      capability: dotnet-service.wire-live
+      shell: bash
+      # Re-render with the real values published by the infra components. This
+      # is the only place a live resource id enters the config, and it happens
+      # after the artifact is built and before it is deployed.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.appConfigTemplate }}
+        dotnet run --project tooling/Wire -- \
+          --template "{{ .parameters.appConfigTemplate }}" \
+          --output "{{ .parameters.appConfig }}" \
+          --components "{{ .parameters.wiringComponents }}" \
+          --environments "{{ .parameters.wiringEnvs }}" \
+          --environment "{{ .orun.environment.name }}"
+        {{- else }}
+        echo "wire-live: no appConfigTemplate — nothing to render."
+        {{- end }}
+      onFailure: stop
+
+    - id: deploy-revision
+      name: deploy-revision
+      capability: dotnet-service.deploy-revision
+      shell: bash
+      # Single-revision mode replaces traffic outright; the canary profile runs
+      # traffic-shift instead and holds the new revision at a weight first.
+      run: |
+        set -euo pipefail
+        test -n "${SERVICE_IMAGE:-}" || { echo "deploy-revision: SERVICE_IMAGE unset — image-build must precede this step" >&2; exit 1; }
+        az containerapp update \
+          --name "{{ .parameters.containerAppName }}" \
+          --resource-group "{{ .parameters.resourceGroup }}" \
+          --image "${SERVICE_IMAGE}" \
+          --output none
+        revision="$(az containerapp revision list \
+          --name "{{ .parameters.containerAppName }}" \
+          --resource-group "{{ .parameters.resourceGroup }}" \
+          --query "sort_by([].{n:name,t:properties.createdTime}, &t)[-1].n" -o tsv)"
+        printf 'SERVICE_REVISION=%s\n' "$revision" >> "$ORUN_ENV"
+        echo "deploy-revision: $revision"
+      onFailure: stop
+
+    - id: traffic-shift
+      name: traffic-shift
+      capability: dotnet-service.traffic-shift
+      shell: bash
+      # Progressive delivery, expressed as a capability rather than a script:
+      # the new revision takes canaryWeight% and soaks before promote decides.
+      run: |
+        set -euo pipefail
+        test -n "${SERVICE_REVISION:-}" || { echo "traffic-shift: SERVICE_REVISION unset" >&2; exit 1; }
+        az containerapp ingress traffic set \
+          --name "{{ .parameters.containerAppName }}" \
+          --resource-group "{{ .parameters.resourceGroup }}" \
+          --revision-weight "${SERVICE_REVISION}={{ .parameters.canaryWeight }}" \
+          --output none
+        echo "traffic-shift: ${SERVICE_REVISION} at {{ .parameters.canaryWeight }}%, soaking {{ .parameters.canarySoakSeconds }}s"
+        sleep "{{ .parameters.canarySoakSeconds }}"
+      onFailure: stop
+
+    - id: smoke
+      name: smoke
+      capability: dotnet-service.smoke
+      shell: bash
+      # A cold revision under scale-to-zero can miss a single probe, so this
+      # retries rather than declaring a healthy service dead on the first 503.
+      run: |
+        set -euo pipefail
+        fqdn="$(az containerapp show \
+          --name "{{ .parameters.containerAppName }}" \
+          --resource-group "{{ .parameters.resourceGroup }}" \
+          --query properties.configuration.ingress.fqdn -o tsv)"
+        url="https://${fqdn}{{ .parameters.healthPath }}"
+        for attempt in $(seq 1 {{ .parameters.smokeRetries }}); do
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$url" || echo 000)"
+          if [ "$code" = "200" ]; then
+            echo "smoke: $url → 200 (attempt $attempt)"
+            exit 0
+          fi
+          echo "smoke: $url → $code (attempt $attempt), retrying in 5s"
+          sleep 5
+        done
+        echo "smoke: $url never returned 200 after {{ .parameters.smokeRetries }} attempts" >&2
+        exit 1
+      onFailure: stop
+
+    - id: promote
+      name: promote
+      capability: dotnet-service.promote
+      shell: bash
+      # Smoke passed at canaryWeight, so the new revision takes everything.
+      # A failed smoke stops the lane before this runs and the old revision
+      # keeps 100% — rollback is the absence of this step, not a undo of it.
+      run: |
+        set -euo pipefail
+        test -n "${SERVICE_REVISION:-}" || { echo "promote: SERVICE_REVISION unset" >&2; exit 1; }
+        az containerapp ingress traffic set \
+          --name "{{ .parameters.containerAppName }}" \
+          --resource-group "{{ .parameters.resourceGroup }}" \
+          --revision-weight "${SERVICE_REVISION}=100" \
+          --output none
+        echo "promote: ${SERVICE_REVISION} at 100%"
+      onFailure: stop

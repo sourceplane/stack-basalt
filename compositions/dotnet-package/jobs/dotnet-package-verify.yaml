@@ -1,0 +1,73 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: JobTemplate
+metadata:
+  name: dotnet-package-verify
+spec:
+  description: Restore, build, test, and pack a shared .NET library
+  runsOn: ubuntu-22.04
+  timeout: 15m
+  retries: 0
+
+  labels:
+    scope: build
+
+  capabilities:
+    - dotnet-package.setup-dotnet
+    - dotnet-package.restore
+    - dotnet-package.build
+    - dotnet-package.test
+    - dotnet-package.pack
+
+  steps:
+    - id: setup-dotnet
+      name: setup-dotnet
+      capability: dotnet-package.setup-dotnet
+      use: actions/setup-dotnet@v4
+      with:
+        dotnet-version: "{{ .parameters.dotnetVersion }}"
+
+    - id: restore
+      name: restore
+      capability: dotnet-package.restore
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        dotnet restore "{{ .parameters.projectPath }}"
+      onFailure: stop
+
+    - id: build
+      name: build
+      capability: dotnet-package.build
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        dotnet build "{{ .parameters.projectPath }}" --configuration Release --no-restore
+      onFailure: stop
+
+    - id: test
+      name: test
+      capability: dotnet-package.test
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.testFilter }}
+        dotnet test --configuration Release --no-restore --filter "{{ .parameters.testFilter }}"
+        {{- else }}
+        echo "test: no testFilter set for {{ .orun.component.name }} — skipping."
+        {{- end }}
+      onFailure: stop
+
+    - id: pack
+      name: pack
+      capability: dotnet-package.pack
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        dotnet pack "{{ .parameters.projectPath }}" \
+          --configuration Release --no-build \
+          --output "{{ .parameters.packageOutput }}"
+      onFailure: stop

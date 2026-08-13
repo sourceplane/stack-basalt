@@ -1,0 +1,18 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-package-release
+spec:
+  description: Build, test, and pack a shared library for consumption
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    verify:
+      includeCapabilities:
+        - dotnet-package.setup-dotnet
+        - dotnet-package.restore
+        - dotnet-package.build
+        - dotnet-package.test
+        - dotnet-package.pack

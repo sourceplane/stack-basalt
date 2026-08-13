@@ -1,0 +1,29 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: Composition
+metadata:
+  name: terraform-azure
+spec:
+  type: terraform-azure
+  description: Terraform for Azure resources, authenticated by workload identity federation
+
+  schemaRef:
+    name: terraform-azure-component
+
+  defaultJob: terraform
+  defaultProfile: plan
+
+  jobs:
+    - name: terraform
+      templateRef:
+        name: terraform-azure-validate
+
+  profiles:
+    - name: verify
+      profileRef:
+        name: terraform-azure-verify
+    - name: plan
+      profileRef:
+        name: terraform-azure-plan
+    - name: apply
+      profileRef:
+        name: terraform-azure-apply

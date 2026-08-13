@@ -1,0 +1,23 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: terraform-azure-apply
+spec:
+  description: Full plan and apply for live environments, publishing wiring outputs
+
+  policies:
+    requireApproval: true
+    requireCleanGitTree: true
+
+  jobs:
+    terraform:
+      includeCapabilities:
+        - terraform-azure.setup
+        - terraform-azure.login
+        - terraform-azure.env
+        - terraform-azure.context
+        - terraform-azure.fmt
+        - terraform-azure.init
+        - terraform-azure.validate
+        - terraform-azure.plan
+        - terraform-azure.apply

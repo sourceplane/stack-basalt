@@ -1,0 +1,20 @@
+apiVersion: orun.io/v1
+kind: Stack
+metadata:
+  name: stack-basalt
+  title: Stack Basalt
+  version: 0.1.0
+  description: Versioned OCI-hosted catalog of .NET and Azure Container Apps compositions for Sourceplane repositories.
+  owner: sourceplane
+  tags:
+    - dotnet
+    - azure
+    - container-apps
+    - terraform
+    - platform
+    - catalog
+registry:
+  host: ghcr.io
+  namespace: sourceplane
+  repository: stack-basalt
+  visibility: public

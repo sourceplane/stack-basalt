@@ -1,0 +1,17 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-package-verify
+spec:
+  description: Same gate as quick-check, for lanes that must not produce artifacts
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    verify:
+      includeCapabilities:
+        - dotnet-package.setup-dotnet
+        - dotnet-package.restore
+        - dotnet-package.build
+        - dotnet-package.test

@@ -1,0 +1,19 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-service-verify
+spec:
+  description: Offline verification — identical to pull-request, run on any lane that must not mutate
+
+  policies:
+    requireApproval: false
+
+  jobs:
+    verify-deploy:
+      includeCapabilities:
+        - dotnet-service.setup-dotnet
+        - dotnet-service.restore
+        - dotnet-service.build
+        - dotnet-service.test
+        - dotnet-service.verify-structure
+        - dotnet-service.wire-fixture

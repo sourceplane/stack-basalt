@@ -1,0 +1,144 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ComponentSchema
+metadata:
+  name: dotnet-service-component
+spec:
+  type: dotnet-service
+  schema:
+    $schema: http://json-schema.org/draft-07/schema#
+    title: .NET Service Component
+    type: object
+    required:
+      - name
+      - type
+      - parameters
+    properties:
+      name:
+        type: string
+      type:
+        type: string
+        const: dotnet-service
+      parameters:
+        type: object
+        required:
+          - dotnetVersion
+          - solutionDir
+          - projectPath
+          - imageName
+          - containerAppName
+        properties:
+          dotnetVersion:
+            type: string
+            description: SDK version passed to actions/setup-dotnet (e.g. "10.0.x")
+
+          solutionDir:
+            type: string
+            description: Path from the component job path to the solution root
+
+          projectPath:
+            type: string
+            description: Path from solutionDir to this service's .csproj
+
+          testFilter:
+            type: string
+            default: ""
+            description: >-
+              dotnet test --filter expression selecting this service's tests.
+              Empty runs the solution's full suite, which on a multi-service
+              repo is wasteful per-component; set it.
+
+          dockerfile:
+            type: string
+            default: Dockerfile
+            description: Dockerfile path relative to solutionDir (the ACR build context root)
+
+          imageName:
+            type: string
+            description: Repository name inside the registry, without tag or registry host
+
+          acrName:
+            type: string
+            default: ""
+            description: >-
+              Azure Container Registry name (not the login server). Empty on
+              verify lanes, which never touch a registry.
+
+          containerAppName:
+            type: string
+            description: Target Container App name
+
+          resourceGroup:
+            type: string
+            default: ""
+            description: Resource group holding the Container App and the registry
+
+          # --- deploy-time wiring (BF6 shape; empty appConfigTemplate = no wiring) ---
+          appConfigTemplate:
+            type: string
+            default: ""
+            description: >-
+              Committed config template carrying @@wiring(<component>/<env>:<key>)@@
+              tokens. When set, the deployable config is RENDERED and never
+              committed — a literal resource id in the template is a
+              verify-structure failure.
+          appConfig:
+            type: string
+            default: ""
+            description: Rendered config path the deploy step consumes
+          wiringComponents:
+            type: string
+            default: ""
+            description: Comma-separated infra components whose published wiring resolves the tokens
+          wiringEnvs:
+            type: string
+            default: ""
+            description: Comma-separated environments the wiring manifest covers
+          wiringFixture:
+            type: string
+            default: ""
+            description: Committed offline fixture the verify lane renders from, so PR lanes need no cloud
+
+          # --- Azure OIDC (no stored secret; see terraform-azure/foundation) ---
+          azureClientId:
+            type: string
+            default: ""
+          azureTenantId:
+            type: string
+            default: ""
+          azureSubscriptionId:
+            type: string
+            default: ""
+
+          healthPath:
+            type: string
+            default: /health
+            description: Readiness path the smoke step probes after deploy
+
+          smokeRetries:
+            type: string
+            default: "12"
+            description: >-
+              Smoke attempts, 5s apart. A cold Container Apps revision with
+              scale-to-zero can take longer than a single probe allows.
+
+          canaryWeight:
+            type: string
+            default: "10"
+            description: Percentage of traffic the canary profile shifts to the new revision
+
+          canarySoakSeconds:
+            type: string
+            default: "60"
+            description: How long the canary holds at canaryWeight before promoting
+
+          restoreCommand:
+            type: string
+            default: ""
+          buildCommand:
+            type: string
+            default: ""
+          testCommand:
+            type: string
+            default: ""
+        additionalProperties: true
+    additionalProperties: true
