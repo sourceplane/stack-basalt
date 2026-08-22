@@ -27,6 +27,9 @@ spec:
     - name: deploy
       profileRef:
         name: dotnet-service-deploy
+    - name: deploy-coolify
+      profileRef:
+        name: dotnet-service-deploy-coolify
     - name: canary
       profileRef:
         name: dotnet-service-canary

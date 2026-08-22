@@ -1,0 +1,26 @@
+apiVersion: sourceplane.io/v1alpha1
+kind: ExecutionProfile
+metadata:
+  name: dotnet-service-deploy-coolify
+spec:
+  description: Build and test on the runner, push to GHCR, redeploy on Coolify, smoke the URL
+
+  policies:
+    requireApproval: true
+    requireCleanGitTree: true
+
+  jobs:
+    verify-deploy:
+      includeCapabilities:
+        - dotnet-service.setup-dotnet
+        - dotnet-service.restore
+        - dotnet-service.build
+        - dotnet-service.test
+        - dotnet-service.verify-structure
+        # No wire-fixture: wire-live renders the same template from the real
+        # published wiring. Rendering twice would let fixture placeholders
+        # reach a live deploy if wire-live ever failed softly.
+        - dotnet-service.wire-live
+        - dotnet-service.image-ghcr
+        - dotnet-service.deploy-coolify
+        - dotnet-service.smoke-url

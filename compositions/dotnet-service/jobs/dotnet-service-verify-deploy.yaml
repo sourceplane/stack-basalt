@@ -18,6 +18,9 @@ spec:
     - dotnet-service.test
     - dotnet-service.verify-structure
     - dotnet-service.wire-fixture
+    - dotnet-service.image-ghcr
+    - dotnet-service.deploy-coolify
+    - dotnet-service.smoke-url
     - dotnet-service.azure-login
     - dotnet-service.image-build
     - dotnet-service.wire-live
@@ -126,6 +129,112 @@ spec:
         {{- end }}
       onFailure: stop
 
+    - id: wire-live
+      name: wire-live
+      capability: dotnet-service.wire-live
+      shell: bash
+      # Re-render with the real values published by the infra components. This
+      # is the only place a live resource id enters the config, and it happens
+      # after the artifact is built and before it is deployed.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        {{- if .parameters.appConfigTemplate }}
+        dotnet run --project tooling/Wire -- \
+          --template "{{ .parameters.appConfigTemplate }}" \
+          --output "{{ .parameters.appConfig }}" \
+          --components "{{ .parameters.wiringComponents }}" \
+          --environments "{{ .parameters.wiringEnvs }}" \
+          --environment "{{ .orun.environment.name }}"
+        {{- else }}
+        echo "wire-live: no appConfigTemplate — nothing to render."
+        {{- end }}
+      onFailure: stop
+
+    - id: image-ghcr
+      name: image-ghcr
+      capability: dotnet-service.image-ghcr
+      shell: bash
+      # The GHCR path: the runner has a Docker daemon, so the image is built
+      # and pushed here rather than server-side. Deliberately kept separate
+      # from image-build (ACR) instead of branching inside one step — the two
+      # are different trust and caching stories, and a profile picks one.
+      run: |
+        set -euo pipefail
+        cd "{{ .parameters.solutionDir }}"
+        token="${GHCR_TOKEN:-${GITHUB_TOKEN:-}}"
+        test -n "$token" || { echo "image-ghcr: neither GHCR_TOKEN nor GITHUB_TOKEN is set" >&2; exit 1; }
+        echo "$token" | docker login ghcr.io -u "${GITHUB_ACTOR:-orun}" --password-stdin
+
+        tag="{{ .orun.environment.name }}-${ORUN_COMMIT_SHA:-$(git rev-parse --short HEAD)}"
+        image="{{ .parameters.registry }}/{{ .parameters.imageName }}"
+
+        docker build \
+          --build-arg PROJECT="{{ .parameters.projectPath }}" \
+          --file "{{ .parameters.dockerfile }}" \
+          --tag "${image}:${tag}" \
+          .
+        docker push "${image}:${tag}"
+
+        # Carry the immutable digest forward. Deploying by tag would let a
+        # later push to the same tag change what is running.
+        digest="$(docker inspect --format='{{ "{{" }} index .RepoDigests 0 {{ "}}" }}' "${image}:${tag}")"
+        printf 'SERVICE_IMAGE=%s\n' "$digest" >> "$ORUN_ENV"
+        echo "image-ghcr: $digest"
+      onFailure: stop
+
+    - id: deploy-coolify
+      name: deploy-coolify
+      capability: dotnet-service.deploy-coolify
+      shell: bash
+      # Coolify pulls the image and redeploys. One bearer token is the entire
+      # credential story — no federated identity, no registry auth on the
+      # target, no cloud-specific login step.
+      run: |
+        set -euo pipefail
+        test -n "${COOLIFY_TOKEN:-}" || { echo "deploy-coolify: COOLIFY_TOKEN unset — wire it through the component's secretEnv" >&2; exit 1; }
+        test -n "${SERVICE_IMAGE:-}" || { echo "deploy-coolify: SERVICE_IMAGE unset — an image step must precede this one" >&2; exit 1; }
+
+        echo "deploy-coolify: {{ .parameters.coolifyAppUuid }} → ${SERVICE_IMAGE}"
+        response="$(curl -sS -X GET \
+          "{{ .parameters.coolifyUrl }}/api/v1/deploy?uuid={{ .parameters.coolifyAppUuid }}&force=true" \
+          -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
+          -H "Accept: application/json" \
+          -w '\n%{http_code}')"
+        code="$(printf '%s' "$response" | tail -n1)"
+        body="$(printf '%s' "$response" | sed '$d')"
+        echo "$body"
+        case "$code" in
+          2*) : ;;
+          *) echo "deploy-coolify: Coolify returned HTTP $code" >&2; exit 1 ;;
+        esac
+      onFailure: stop
+
+    - id: smoke-url
+      name: smoke-url
+      capability: dotnet-service.smoke-url
+      shell: bash
+      # Target-agnostic smoke: probes a configured URL rather than resolving an
+      # ACA fqdn. A freshly redeployed container needs a moment, and Coolify
+      # returns from the deploy call before the container is serving, so this
+      # retries rather than declaring a healthy service dead on the first 502.
+      run: |
+        set -euo pipefail
+        test -n "{{ .parameters.serviceUrl }}" || { echo "smoke-url: serviceUrl is empty" >&2; exit 1; }
+        url="{{ .parameters.serviceUrl }}{{ .parameters.healthPath }}"
+        for attempt in $(seq 1 {{ .parameters.smokeRetries }}); do
+          code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$url" || echo 000)"
+          if [ "$code" = "200" ]; then
+            echo "smoke-url: $url → 200 (attempt $attempt)"
+            exit 0
+          fi
+          echo "smoke-url: $url → $code (attempt $attempt), retrying in 5s"
+          sleep 5
+        done
+        echo "smoke-url: $url never returned 200 after {{ .parameters.smokeRetries }} attempts" >&2
+        exit 1
+      onFailure: stop
+
     - id: azure-login
       name: azure-login
       capability: dotnet-service.azure-login
@@ -163,28 +272,6 @@ spec:
         login_server="$(az acr show --name "{{ .parameters.acrName }}" --query loginServer -o tsv)"
         printf 'SERVICE_IMAGE=%s\n' "${login_server}/{{ .parameters.imageName }}@${digest}" >> "$ORUN_ENV"
         echo "image-build: ${login_server}/{{ .parameters.imageName }}@${digest}"
-      onFailure: stop
-
-    - id: wire-live
-      name: wire-live
-      capability: dotnet-service.wire-live
-      shell: bash
-      # Re-render with the real values published by the infra components. This
-      # is the only place a live resource id enters the config, and it happens
-      # after the artifact is built and before it is deployed.
-      run: |
-        set -euo pipefail
-        cd "{{ .parameters.solutionDir }}"
-        {{- if .parameters.appConfigTemplate }}
-        dotnet run --project tooling/Wire -- \
-          --template "{{ .parameters.appConfigTemplate }}" \
-          --output "{{ .parameters.appConfig }}" \
-          --components "{{ .parameters.wiringComponents }}" \
-          --environments "{{ .parameters.wiringEnvs }}" \
-          --environment "{{ .orun.environment.name }}"
-        {{- else }}
-        echo "wire-live: no appConfigTemplate — nothing to render."
-        {{- end }}
       onFailure: stop
 
     - id: deploy-revision

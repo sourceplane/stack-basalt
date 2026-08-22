@@ -56,6 +56,28 @@ spec:
             type: string
             description: Repository name inside the registry, without tag or registry host
 
+          # --- registry (GHCR path; ACR path uses acrName below) ---
+          registry:
+            type: string
+            default: ghcr.io/sourceplane
+            description: Registry namespace for the GHCR build path, without image name or tag
+
+          # --- Coolify deploy target ---
+          coolifyUrl:
+            type: string
+            default: ""
+            description: Base URL of the Coolify instance, e.g. https://coolify.example.com
+          coolifyAppUuid:
+            type: string
+            default: ""
+            description: UUID of the Coolify application this component deploys
+          serviceUrl:
+            type: string
+            default: ""
+            description: >-
+              Public URL the smoke-url step probes. Coolify assigns this; on the
+              ACA path the fqdn is resolved from the platform instead.
+
           acrName:
             type: string
             default: ""
