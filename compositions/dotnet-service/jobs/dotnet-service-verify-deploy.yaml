@@ -152,6 +152,7 @@ spec:
           --registry "{{ .parameters.acrName }}" \
           --image "{{ .parameters.imageName }}:${tag}" \
           --file "{{ .parameters.dockerfile }}" \
+          --build-arg PROJECT="{{ .parameters.projectPath }}" \
           .
         # Resolve the immutable digest and carry it forward. Deploying by tag
         # would let a later push to the same tag change what is running.
