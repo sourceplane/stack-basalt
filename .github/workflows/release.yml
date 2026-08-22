@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - "v*"
+  # Manual publish. Some clients cannot push tags (a proxied credential may
+  # allow branch pushes and refuse refs/tags), so this path lets GitHub create
+  # the tag server-side from stack.yaml's version instead. It is also the way
+  # to re-publish a version without inventing a new tag.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -31,29 +36,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # stack.yaml is the single source of the version. On a tag push the tag
+      # must agree with it; on a manual dispatch the tag is derived from it.
       - name: Derive release version
         shell: bash
         run: |
+          set -euo pipefail
           stack_version="$(awk '/^  version: /{print $2}' stack.yaml)"
-          tag_version="${GITHUB_REF_NAME#v}"
           test -n "${stack_version}"
-          test "${stack_version}" = "${tag_version}"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            test "${stack_version}" = "${tag_version}"
+          fi
           echo "STACK_VERSION=${stack_version}" >> "${GITHUB_ENV}"
+          echo "RELEASE_TAG=v${stack_version}" >> "${GITHUB_ENV}"
 
       - name: Verify catalog
         run: ./scripts/verify.sh
 
+      # `gh release create` creates the tag as well when it does not exist, so
+      # the manual path needs no pushed tag.
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "Release ${GITHUB_REF_NAME} already exists."
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists."
             exit 0
           fi
 
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
+          gh release create "${RELEASE_TAG}" \
+            --target "${GITHUB_SHA}" \
+            --title "${RELEASE_TAG}" \
             --generate-notes
 
       # Runs after the release so the tag and release notes are the record of
