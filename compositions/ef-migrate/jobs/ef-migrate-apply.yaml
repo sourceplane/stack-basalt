@@ -46,10 +46,19 @@ spec:
       name: restore
       capability: ef-migrate.restore
       shell: bash
+      # BOTH projects. `dotnet ef` builds the startup project as well as the
+      # migrations project — that is where it resolves the design-time services
+      # from — so restoring only projectPath leaves the startup project without
+      # a project.assets.json and the bundle step fails with NETSDK1004. The two
+      # are separate projects here by design: the DbContext lives in
+      # Infrastructure and the composition root in Host.
       run: |
         set -euo pipefail
         cd "{{ .parameters.solutionDir }}"
         dotnet restore "{{ .parameters.projectPath }}"
+        {{- if .parameters.startupProject }}
+        dotnet restore "{{ .parameters.startupProject }}"
+        {{- end }}
       onFailure: stop
 
     - id: bundle
