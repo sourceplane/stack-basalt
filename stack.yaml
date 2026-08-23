@@ -3,7 +3,7 @@ kind: Stack
 metadata:
   name: stack-basalt
   title: Stack Basalt
-  version: 0.2.1
+  version: 0.2.2
   description: Versioned OCI-hosted catalog of .NET and Azure Container Apps compositions for Sourceplane repositories.
   owner: sourceplane
   tags:

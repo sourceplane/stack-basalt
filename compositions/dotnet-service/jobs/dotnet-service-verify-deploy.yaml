@@ -190,22 +190,36 @@ spec:
       # Coolify pulls the image and redeploys. One bearer token is the entire
       # credential story — no federated identity, no registry auth on the
       # target, no cloud-specific login step.
+      #
+      # POST, and that is not cosmetic. Coolify's deploy endpoint used to be a
+      # GET and this step was written against it; current Coolify still ROUTES
+      # `GET /api/v1/deploy`, but to `OtherController::post_required`, which
+      # answers 405 "This endpoint has changed to a POST request." So the old
+      # verb does not fail at the network — it reaches Coolify, is understood,
+      # and is refused, on every deploy.
+      #
+      # The token needs the `deploy` ability (Coolify's `api.ability:deploy`
+      # middleware guards this route). A `read`-only token 403s here, which is
+      # why the platform's connect recipe asks for `deploy` explicitly.
       run: |
         set -euo pipefail
         test -n "${COOLIFY_TOKEN:-}" || { echo "deploy-coolify: COOLIFY_TOKEN unset — wire it through the component's secretEnv" >&2; exit 1; }
         test -n "${SERVICE_IMAGE:-}" || { echo "deploy-coolify: SERVICE_IMAGE unset — an image step must precede this one" >&2; exit 1; }
 
         echo "deploy-coolify: {{ .parameters.coolifyAppUuid }} → ${SERVICE_IMAGE}"
-        response="$(curl -sS -X GET \
+        response="$(curl -sS -X POST \
           "{{ .parameters.coolifyUrl }}/api/v1/deploy?uuid={{ .parameters.coolifyAppUuid }}&force=true" \
           -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
           -H "Accept: application/json" \
+          -H "Content-Length: 0" \
           -w '\n%{http_code}')"
         code="$(printf '%s' "$response" | tail -n1)"
         body="$(printf '%s' "$response" | sed '$d')"
         echo "$body"
         case "$code" in
           2*) : ;;
+          405) echo "deploy-coolify: Coolify returned 405 — the deploy endpoint expects POST" >&2; exit 1 ;;
+          401|403) echo "deploy-coolify: Coolify returned $code — the token needs the 'deploy' ability" >&2; exit 1 ;;
           *) echo "deploy-coolify: Coolify returned HTTP $code" >&2; exit 1 ;;
         esac
       onFailure: stop

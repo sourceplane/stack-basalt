@@ -63,14 +63,30 @@ spec:
             description: Registry namespace for the GHCR build path, without image name or tag
 
           # --- Coolify deploy target ---
+          #
+          # These are PARAMETERS, not secrets, and they are meant to come from
+          # the platform rather than be typed in. A workspace with a Coolify
+          # connection serves both from the integrations registry: the origin
+          # from the `instance-url` template (a connection-anchor fact — no
+          # token is read and there is nothing to revoke) and the deploy
+          # credential from `deploy-application`, which is TTL-bounded and
+          # ledgered per issuance. Wire COOLIFY_TOKEN through the component's
+          # secretEnv against that template; nothing here belongs in a repo
+          # secret.
           coolifyUrl:
             type: string
             default: ""
-            description: Base URL of the Coolify instance, e.g. https://coolify.example.com
+            description: >-
+              Origin of the Coolify instance, e.g. https://coolify.example.com
+              (https and a public hostname — the platform's connect flow
+              refuses anything else, so a value it would refuse will not have a
+              connection behind it).
           coolifyAppUuid:
             type: string
             default: ""
-            description: UUID of the Coolify application this component deploys
+            description: >-
+              UUID of the Coolify application this component deploys — the
+              `applicationUuid` the deploy-application template is minted for.
           serviceUrl:
             type: string
             default: ""
